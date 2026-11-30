@@ -112,6 +112,12 @@ const link = (l) => `<li><a href="/listing/${l.id}">${esc(l.name)}</a> – ${esc
 const breadcrumb = (items) => ({ '@context': 'https://schema.org', '@type': 'BreadcrumbList', itemListElement: items.map(([name, url], i) => ({ '@type': 'ListItem', position: i + 1, name, item: url })) });
 const itemList = (name, url, ls) => ({ '@context': 'https://schema.org', '@type': 'ItemList', name, url, numberOfItems: ls.length, itemListElement: ls.slice(0, 100).map((l, i) => ({ '@type': 'ListItem', position: i + 1, url: `${BASE_URL}/listing/${l.id}`, name: l.name })) });
 
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const longDate = (ts) => { if (!ts) return ''; const d = new Date(ts); return Number.isNaN(d.getTime()) ? '' : `${MONTH_NAMES[d.getUTCMonth()]} ${d.getUTCDate()}, ${d.getUTCFullYear()}`; };
+const faqLd = (qa) => ({ '@context': 'https://schema.org', '@type': 'FAQPage', mainEntity: qa.map(([q, a]) => ({ '@type': 'Question', name: q, acceptedAnswer: { '@type': 'Answer', text: a } })) });
+const faqHtml = (qa) => (qa.length ? `<h2>Frequently asked questions</h2>${qa.map(([q, a]) => `<h3>${esc(q)}</h3><p>${esc(a)}</p>`).join('')}` : '');
+const datasetLd = { '@context': 'https://schema.org', '@type': 'Dataset', name: 'Arkansas Recovery Directory Listings', description: `Recovery program listings published by ${SITE}: sober living homes, inpatient and outpatient treatment, detox, and opioid treatment programs in Arkansas.`, url: BASE_URL, distribution: [{ '@type': 'DataDownload', encodingFormat: 'application/json', contentUrl: 'https://rghzzqakptptmhsujdwd.supabase.co/functions/v1/agent-api-arkansas' }, { '@type': 'DataDownload', encodingFormat: 'text/plain', contentUrl: 'https://rghzzqakptptmhsujdwd.supabase.co/functions/v1/agent-api-arkansas/llms-full.txt' }] };
+
 async function main() {
   const tplPath = join(DIST, 'index.html');
   if (!existsSync(tplPath)) throw new Error('dist/index.html missing');
@@ -144,6 +150,24 @@ async function main() {
     // One unified JSON-LD builder, shared with the live page (useListingSeo):
     // address-hidden listings publish city only — no street, no ZIP, no geo.
     const ld = buildListingJsonLd({ ...l, zipcode: l.zip_code }, { baseUrl: BASE_URL, canonical, siteName: SITE });
+    {
+      const fac = (ld['@graph'] || []).find((n) => n && n.address);
+      if (fac) {
+        fac['@type'] = isTreatment(l.t) ? 'MedicalBusiness' : 'LocalBusiness';
+        if (website) fac.sameAs = [...new Set([...(fac.sameAs || []), website])];
+        fac.url = canonical;
+        if (!street) delete fac.address;
+        const dm = isoDate(l.updated_at);
+        if (dm) fac.dateModified = dm;
+      }
+      const pg = (ld['@graph'] || []).find((n) => n && n['@type'] === 'ItemPage');
+      if (pg) pg.breadcrumb = { '@type': 'BreadcrumbList', itemListElement: [
+        { '@type': 'ListItem', position: 1, name: SITE, item: BASE_URL },
+        { '@type': 'ListItem', position: 2, name: 'Directory', item: `${BASE_URL}/arkansas-directory` },
+        { '@type': 'ListItem', position: 3, name: l.city || 'Arkansas', item: county ? `${BASE_URL}/counties/${county.slug}` : `${BASE_URL}/arkansas-directory` },
+        { '@type': 'ListItem', position: 4, name: l.name, item: canonical },
+      ] };
+    }
     const updated = isoDate(l.updated_at);
     const services = [...l.t].map((x) => ({ residential: 'Inpatient / residential', outpatient: 'Outpatient', detox: 'Detox', sober: 'Sober living', otp: 'Medication-assisted (OTP)', 'medicaid': 'Takes Medicaid' }[x])).filter(Boolean);
     const body = `
@@ -155,7 +179,7 @@ async function main() {
   ${l.phone ? `<p>Phone: <a href="tel:${esc(String(l.phone).replace(/[^0-9+]/g, ''))}">${esc(fmtPhone(l.phone))}</a></p>` : ''}
   ${website ? `<p>Website: <a href="${esc(website)}" rel="nofollow noopener">${esc(l.website)}</a></p>` : ''}
   ${l.description ? `<p>${esc(l.description)}</p>` : ''}
-  ${updated ? `<p><small>Listing last updated <time datetime="${updated}">${updated}</time>. Call to confirm availability.</small></p>` : ''}
+  ${updated ? `<p><small>Listing last updated <time datetime="${updated}">${longDate(l.updated_at)}</time>. Call to confirm availability.</small></p>` : ''}
   <p>${county ? `<a href="/treatment-centers/${county.slug}">More treatment in ${esc(cl(county.name))}</a> · ` : ''}<a href="/treatment-centers">All Arkansas treatment centers</a></p>`;
     write(`/listing/${l.id}`, setBody(setHead(tpl, { title, description, canonical, image, jsonLd: ld }), body));
   }
@@ -197,10 +221,26 @@ async function main() {
     // County guide (sober living + treatment)
     const sober = inCounty(c).filter((r) => r.t.has('sober'));
     const cu = `${BASE_URL}/counties/${c.slug}`;
+    const countyFaq = (() => {
+      const allC = inCounty(c);
+      if (!allC.length) return [];
+      const label = `${c.name} County`;
+      const bits = ACTIVE.filter((t) => t.tag !== 'medicaid').map((t) => ({ n: allC.filter((r) => r.t.has(t.tag)).length, plural: t.plural })).filter((x) => x.n > 0);
+      const soberN = allC.filter((r) => r.t.has('sober')).length;
+      if (soberN > 0) bits.push({ n: soberN, plural: 'sober living homes' });
+      const qa = [
+        [`How many recovery programs are in ${label}?`, `${fmt(allC.length)} recovery programs are listed in ${label}.`],
+        [`What types of care are available in ${label}?`, bits.length ? `Listings in ${label} include ${bits.map((x) => `${fmt(x.n)} ${x.plural}`).join(', ')}.` : `Listings in ${label} are recovery programs; call a program directly to confirm the care it offers.`],
+      ];
+      const line = c.crisis_line || c.access_line;
+      if (line) qa.push([`Who can I call for help in ${label}?`, `${c.crisis_line ? 'Crisis line' : (c.access_line_label || `${label} access line`)}: ${fmtPhone(line)}. You can also call or text 988 anytime to reach the 988 Suicide and Crisis Lifeline.`]);
+      return qa;
+    })();
+
     write(`/counties/${c.slug}`, setBody(setHead(tpl, {
       title: `Recovery Resources in ${cl(c.name)} | ${SITE}`,
-      description: `${all.length} treatment centers and ${sober.length} sober living homes in ${cl(c.name)}, Arkansas.`, canonical: cu,
-    }), `<h1>Recovery resources in ${esc(cl(c.name))}</h1><p>${all.length} treatment centers · ${sober.length} sober living homes</p><p><a href="/treatment-centers/${c.slug}">Treatment centers in ${esc(cl(c.name))}</a></p><h2>Sober living homes</h2><ul>${sober.map(link).join('')}</ul>`));
+      description: `${all.length} treatment centers and ${sober.length} sober living homes in ${cl(c.name)}, Arkansas.`, canonical: cu, jsonLd: [breadcrumb([[SITE, BASE_URL], ['Counties', `${BASE_URL}/counties`], [`${c.name} County`, cu]]), ...(countyFaq.length ? [faqLd(countyFaq)] : [])],
+    }), `<h1>Recovery resources in ${esc(cl(c.name))}</h1><p>${all.length} treatment centers · ${sober.length} sober living homes</p><p><a href="/treatment-centers/${c.slug}">Treatment centers in ${esc(cl(c.name))}</a></p><h2>Sober living homes</h2><ul>${sober.map(link).join('')}</ul>` + faqHtml(countyFaq)));
   }
 
   // Statewide type pages
@@ -222,12 +262,26 @@ async function main() {
   // ?category= and ?facility=&city= variants canonicalize to the clean URLs
   // in the raw HTML instead of only after JavaScript runs (Search Console
   // "Alternate page with proper canonical tag" drilldown, 2026-11-29).
+  const dirFaq = (() => {
+    const typeBits = ACTIVE.filter((t) => t.tag !== 'medicaid').map((t) => ({ n: rows.filter((r) => r.t.has(t.tag)).length, plural: t.plural })).filter((x) => x.n > 0);
+    const soberN = rows.filter((r) => r.t.has('sober')).length;
+    if (soberN > 0) typeBits.push({ n: soberN, plural: 'sober living homes' });
+    const qa = [
+      [`How many recovery programs are listed in Arkansas?`, `${SITE} lists ${fmt(rows.length)} recovery programs in Arkansas, across all ${counties.length} counties.`],
+      [`What types of care are listed in Arkansas?`, `The directory lists ${typeBits.map((x) => `${fmt(x.n)} ${x.plural}`).join(', ')}.`],
+    ];
+    const g = { men: 0, women: 0, coed: 0 };
+    for (const r of rows) { const v = String(r.gender || '').toLowerCase(); if (v === 'men' || v === 'male') g.men++; else if (v === 'women' || v === 'female') g.women++; else if (v === 'co-ed' || v === 'coed' || v === 'all') g.coed++; }
+    if (g.men + g.women + g.coed > 0) qa.push([`Who do the programs in Arkansas serve?`, `Listings include ${fmt(g.men)} programs for men, ${fmt(g.women)} programs for women, and ${fmt(g.coed)} co-ed programs.`]);
+    qa.push([`What should I do in a crisis?`, `Call or text 988 anytime to reach the 988 Suicide and Crisis Lifeline. It is free, confidential, and open 24 hours a day. On weekdays, the Arkansas DHS access line at 1-844-763-0198 can also help you locate a treatment program.`]);
+    return qa;
+  })();
   {
     const url = `${BASE_URL}/arkansas-directory`;
     const title = "Arkansas Recovery Housing, Inpatient & Outpatient Treatment Directory | Sober Arkansas";
     const description = "Search sober living homes, inpatient treatment centers, and outpatient recovery programs across Arkansas. Filter by city, gender, and category.";
     const body = `<h1>Arkansas recovery directory</h1><p>Search ${fmt(rows.length)} sober living homes, inpatient treatment centers, and outpatient recovery programs across all ${counties.length} counties.</p><p><a href="/treatment-centers">Browse treatment centers by county</a> · <a href="/get-featured">Get featured</a></p>`;
-    write('/arkansas-directory', setBody(setHead(tpl, { title, description, canonical: url, jsonLd: { '@context': 'https://schema.org', '@type': 'WebPage', name: title, description, url } }), body));
+    write('/arkansas-directory', setBody(setHead(tpl, { title, description, canonical: url, jsonLd: [{ '@context': 'https://schema.org', '@type': 'WebPage', name: title, description, url }, faqLd(dirFaq)] }), body + faqHtml(dirFaq)));
   }
   {
     const url = `${BASE_URL}/get-featured`;
@@ -256,7 +310,7 @@ async function main() {
     write('/agents', setBody(setHead(tpl, {
       title: `For AI Assistants | ${SITE}`,
       description: `How AI assistants and developers can search ${SITE}'s directory of sober living homes and treatment centers through the MCP server and public API, and how to cite listings.`,
-      canonical: url,
+      canonical: url, jsonLd: datasetLd,
     }), body));
   }
 
