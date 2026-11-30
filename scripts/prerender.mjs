@@ -218,6 +218,25 @@ async function main() {
     write(`/${slug}`, setBody(setHead(tpl, { title: `Sober Living in ${city}, AR — Recovery Housing | ${SITE}`, description: `Browse ${ls.length} sober living homes and recovery housing in ${city}, Arkansas.`, canonical: `${BASE_URL}/${slug}` }), `<h1>Sober living in ${esc(city)}, Arkansas</h1><p>${ls.length} homes.</p><ul>${ls.map(link).join('')}</ul>`));
   }
 
+  // Directory + Get Featured pages: static canonicals baked in, so the
+  // ?category= and ?facility=&city= variants canonicalize to the clean URLs
+  // in the raw HTML instead of only after JavaScript runs (Search Console
+  // "Alternate page with proper canonical tag" drilldown, 2026-11-29).
+  {
+    const url = `${BASE_URL}/arkansas-directory`;
+    const title = "Arkansas Recovery Housing, Inpatient & Outpatient Treatment Directory | Sober Arkansas";
+    const description = "Search sober living homes, inpatient treatment centers, and outpatient recovery programs across Arkansas. Filter by city, gender, and category.";
+    const body = `<h1>Arkansas recovery directory</h1><p>Search ${fmt(rows.length)} sober living homes, inpatient treatment centers, and outpatient recovery programs across all ${counties.length} counties.</p><p><a href="/treatment-centers">Browse treatment centers by county</a> · <a href="/get-featured">Get featured</a></p>`;
+    write('/arkansas-directory', setBody(setHead(tpl, { title, description, canonical: url, jsonLd: { '@context': 'https://schema.org', '@type': 'WebPage', name: title, description, url } }), body));
+  }
+  {
+    const url = `${BASE_URL}/get-featured`;
+    const title = "Get Featured on SoberArkansas | Sober Arkansas";
+    const description = "Featured listings get prominent placement on the homepage and in their category. Listing your facility or home is always free.";
+    const body = `<h1>Get Featured on SoberArkansas</h1><p>Featured listings get prominent placement on the homepage and in their category. Listing your facility or home is always free.</p><p><a href="/arkansas-directory">Browse the directory</a></p>`;
+    write('/get-featured', setBody(setHead(tpl, { title, description, canonical: url, jsonLd: { '@context': 'https://schema.org', '@type': 'WebPage', name: title, description, url } }), body));
+  }
+
   // For AI Assistants page (static summary; the React page carries the full guide)
   {
     const url = `${BASE_URL}/agents`;
