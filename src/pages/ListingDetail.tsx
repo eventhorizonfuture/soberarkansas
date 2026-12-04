@@ -1,5 +1,5 @@
 import { useParams, Link, useNavigate } from 'react-router-dom';
-import { ArrowLeft, MapPin, Phone, Users, DollarSign, Pencil, Check, X, ImageIcon, Trash2, ChevronLeft, ChevronRight, Plus, ClipboardPaste, Printer, Globe, Star } from 'lucide-react';
+import { ArrowLeft, MapPin, Phone, Users, DollarSign, Pencil, Check, X, ImageIcon, Trash2, ChevronLeft, ChevronRight, Plus, ClipboardPaste, Printer, Globe, Star, Loader2 } from 'lucide-react';
 import FavoriteButton from '@/components/FavoriteButton';
 import ImageScraper from '@/components/ImageScraper';
 import { useState } from 'react';
@@ -47,7 +47,7 @@ async function uploadImage(listingId: string, file: File): Promise<string | null
 const ListingDetail = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const { getListing, updateListing, deleteListing } = useListings();
+  const { getListing, updateListing, deleteListing, isLoading } = useListings();
   const { user } = useAuth();
   const { isAdmin } = useAdmin();
   const { isFeatured } = useFeaturedListings();
@@ -59,6 +59,18 @@ const ListingDetail = () => {
   const [activeImageIndex, setActiveImageIndex] = useState(0);
   const [uploading, setUploading] = useState(false);
   const [pasteListening, setPasteListening] = useState(false);
+
+  if (isLoading) {
+    return (
+      <div className="flex min-h-screen flex-col">
+        <SiteHeader />
+        <div className="flex flex-1 items-center justify-center">
+          <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
+        </div>
+        <SiteFooter />
+      </div>
+    );
+  }
 
   if (!listing) {
     return (
